@@ -31,6 +31,44 @@ class RouteProjector {
     return closest;
   }
 
+  /// Like [project], but only considers passes of the route where [point]
+  /// lies on the right of the direction of travel, within [maxOffsetMeters].
+  ///
+  /// Buses in Brazil drive on the right, so a curbside stop belongs to the
+  /// pass that has it on its right. This separates the two stops facing each
+  /// other across an avenue, even when a round-trip itinerary drives the same
+  /// avenue in both directions.
+  static RouteProjection? projectOnRightSide(
+    LatLng point,
+    List<LatLng> route, {
+    required double maxOffsetMeters,
+  }) {
+    if (route.length < 2) return null;
+
+    var distanceBeforeSegment = 0.0;
+    RouteProjection? closest;
+    for (var index = 0; index < route.length - 1; index++) {
+      final projection = _projectOntoSegment(point, route[index], route[index + 1]);
+      if (projection == null) continue;
+
+      if (projection.isRightOfTravel &&
+          projection.segmentFraction > 0 &&
+          projection.segmentFraction < 1 &&
+          projection.distanceMeters <= maxOffsetMeters &&
+          (closest == null ||
+              projection.distanceMeters < closest.distanceFromRouteMeters)) {
+        closest = RouteProjection(
+          distanceFromRouteMeters: projection.distanceMeters,
+          distanceAlongRouteMeters:
+              distanceBeforeSegment + projection.segmentFraction * projection.lengthMeters,
+          bearingDegrees: projection.bearingDegrees,
+        );
+      }
+      distanceBeforeSegment += projection.lengthMeters;
+    }
+    return closest;
+  }
+
   static _SegmentProjection? _projectOntoSegment(
     LatLng point,
     LatLng start,
@@ -61,6 +99,7 @@ class RouteProjector {
       segmentFraction: fraction,
       lengthMeters: lengthMeters,
       bearingDegrees: (math.atan2(endX, endY) * 180 / math.pi + 360) % 360,
+      isRightOfTravel: endX * pointY - endY * pointX < 0,
     );
   }
 }
@@ -83,10 +122,12 @@ class _SegmentProjection {
     required this.segmentFraction,
     required this.lengthMeters,
     required this.bearingDegrees,
+    required this.isRightOfTravel,
   });
 
   final double distanceMeters;
   final double segmentFraction;
   final double lengthMeters;
   final double bearingDegrees;
+  final bool isRightOfTravel;
 }

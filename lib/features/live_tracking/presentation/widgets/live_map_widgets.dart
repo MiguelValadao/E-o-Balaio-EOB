@@ -401,9 +401,9 @@ class _TripPlannerPanelState extends State<TripPlannerPanel> {
 
   @override
   Widget build(BuildContext context) => DecoratedBox(
-    decoration: cardDecoration(18),
+    decoration: cardDecoration(16),
     child: Padding(
-      padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
+      padding: const EdgeInsets.fromLTRB(10, 7, 10, 8),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -419,7 +419,7 @@ class _TripPlannerPanelState extends State<TripPlannerPanel> {
               filled: true,
               fillColor: const Color(0xFFF0F5F2),
               border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(14),
+                borderRadius: BorderRadius.circular(12),
                 borderSide: BorderSide.none,
               ),
               suffixIcon: widget.isSearching
@@ -708,7 +708,9 @@ class DestinationMarker extends StatelessWidget {
       decoration: BoxDecoration(
         color: Color(0xFFD64B3C),
         shape: BoxShape.circle,
-        border: Border.fromBorderSide(BorderSide(color: Colors.white, width: 3)),
+        border: Border.fromBorderSide(
+          BorderSide(color: Colors.white, width: 3),
+        ),
         boxShadow: [
           BoxShadow(
             color: Color(0x55000000),
