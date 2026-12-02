@@ -59,98 +59,106 @@ class _LinesPageState extends State<LinesPage> {
     final hasLocation = widget.userLocation.location != null;
     return Scaffold(
       backgroundColor: const Color(0xFFF5F8F6),
-      body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 18, 20, 8),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'Linhas',
-                style: TextStyle(
-                  color: Color(0xFF083F34),
-                  fontSize: 31,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: -0.8,
-                ),
-              ),
-              const SizedBox(height: 4),
-              const Text(
-                'Pesquise uma linha e veja seus veículos e pontos.',
-                style: TextStyle(color: Color(0xFF4E6861), fontSize: 14),
-              ),
-              const SizedBox(height: 20),
-              _LineSearchField(
-                query: widget.tracking.lineQuery,
-                onChanged: widget.tracking.updateLineQuery,
-              ),
-              const SizedBox(height: 12),
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: [
-                    _FilterChip(
-                      label: 'Todas',
-                      selected: _filter == LineFilter.all,
-                      onSelected: () =>
-                          setState(() => _filter = LineFilter.all),
+      body: Stack(
+        children: [
+          const _LinesTopAccent(),
+          SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 18, 20, 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Linhas',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 31,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -0.8,
                     ),
-                    const SizedBox(width: 8),
-                    _FilterChip(
-                      label: 'Mais próximas',
-                      icon: Icons.near_me_outlined,
-                      selected: _filter == LineFilter.nearby,
-                      onSelected: () {
-                        setState(() => _filter = LineFilter.nearby);
-                        if (!hasLocation) _useLocation();
-                      },
+                  ),
+                  const SizedBox(height: 4),
+                  const Text(
+                    'Pesquise uma linha e veja seus veículos e pontos.',
+                    style: TextStyle(color: Color(0xFFD7EFE5), fontSize: 14),
+                  ),
+                  const SizedBox(height: 20),
+                  _LineSearchField(
+                    query: widget.tracking.lineQuery,
+                    onChanged: widget.tracking.updateLineQuery,
+                  ),
+                  const SizedBox(height: 12),
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        _FilterChip(
+                          label: 'Todas',
+                          selected: _filter == LineFilter.all,
+                          onSelected: () =>
+                              setState(() => _filter = LineFilter.all),
+                        ),
+                        const SizedBox(width: 8),
+                        _FilterChip(
+                          label: 'Mais próximas',
+                          icon: Icons.near_me_outlined,
+                          selected: _filter == LineFilter.nearby,
+                          onSelected: () {
+                            setState(() => _filter = LineFilter.nearby);
+                            if (!hasLocation) _useLocation();
+                          },
+                        ),
+                        const SizedBox(width: 8),
+                        _FilterChip(
+                          label: 'Favoritas',
+                          icon: Icons.star_outline_rounded,
+                          selected: _filter == LineFilter.favorites,
+                          onSelected: () =>
+                              setState(() => _filter = LineFilter.favorites),
+                        ),
+                      ],
                     ),
-                    const SizedBox(width: 8),
-                    _FilterChip(
-                      label: 'Favoritas',
-                      icon: Icons.star_outline_rounded,
-                      selected: _filter == LineFilter.favorites,
-                      onSelected: () =>
-                          setState(() => _filter = LineFilter.favorites),
+                  ),
+                  if (_filter == LineFilter.nearby && !hasLocation) ...[
+                    const SizedBox(height: 12),
+                    _LocationPrompt(
+                      locating: widget.userLocation.isLocating,
+                      onPressed: _useLocation,
                     ),
                   ],
-                ),
+                  const SizedBox(height: 16),
+                  Expanded(
+                    child: lines.isEmpty
+                        ? _EmptyLines(filter: _filter)
+                        : ListView.separated(
+                            padding: const EdgeInsets.only(bottom: 12),
+                            itemCount: lines.length,
+                            separatorBuilder: (_, _) =>
+                                const SizedBox(height: 10),
+                            itemBuilder: (_, index) {
+                              final line = lines[index];
+                              final vehicles = widget.tracking.vehicles
+                                  .where((vehicle) => vehicle.line == line)
+                                  .toList(growable: false);
+                              return _LineCard(
+                                line: line,
+                                vehicles: vehicles,
+                                isSelected:
+                                    line == widget.tracking.selectedLine,
+                                isFavorite: widget.favorites.contains(line),
+                                distance: _nearestDistance(vehicles),
+                                onFavorite: () =>
+                                    widget.favorites.toggle(line),
+                                onTap: () => widget.onLineSelected(line),
+                              );
+                            },
+                          ),
+                  ),
+                ],
               ),
-              if (_filter == LineFilter.nearby && !hasLocation) ...[
-                const SizedBox(height: 12),
-                _LocationPrompt(
-                  locating: widget.userLocation.isLocating,
-                  onPressed: _useLocation,
-                ),
-              ],
-              const SizedBox(height: 16),
-              Expanded(
-                child: lines.isEmpty
-                    ? _EmptyLines(filter: _filter)
-                    : ListView.separated(
-                        padding: const EdgeInsets.only(bottom: 12),
-                        itemCount: lines.length,
-                        separatorBuilder: (_, _) => const SizedBox(height: 10),
-                        itemBuilder: (_, index) {
-                          final line = lines[index];
-                          final vehicles = widget.tracking.vehicles
-                              .where((vehicle) => vehicle.line == line)
-                              .toList(growable: false);
-                          return _LineCard(
-                            line: line,
-                            vehicles: vehicles,
-                            isSelected: line == widget.tracking.selectedLine,
-                            isFavorite: widget.favorites.contains(line),
-                            distance: _nearestDistance(vehicles),
-                            onFavorite: () => widget.favorites.toggle(line),
-                            onTap: () => widget.onLineSelected(line),
-                          );
-                        },
-                      ),
-              ),
-            ],
+            ),
           ),
-        ),
+        ],
       ),
     );
   }
@@ -187,6 +195,65 @@ class _LinesPageState extends State<LinesPage> {
         )
         .reduce((first, next) => first < next ? first : next);
   }
+}
+
+class _LinesTopAccent extends StatelessWidget {
+  const _LinesTopAccent();
+
+  @override
+  Widget build(BuildContext context) => IgnorePointer(
+    child: SizedBox(
+      height: 190,
+      width: double.infinity,
+      child: ClipRRect(
+        borderRadius: const BorderRadius.vertical(bottom: Radius.circular(32)),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            const DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [Color(0xFF075B49), Color(0xFF008D6B)],
+                ),
+              ),
+            ),
+            Positioned(
+              top: -112,
+              right: -54,
+              child: _AccentOrb(
+                size: 226,
+                color: Color(0x1FFFFFFF),
+              ),
+            ),
+            Positioned(
+              bottom: -68,
+              left: -34,
+              child: _AccentOrb(
+                size: 144,
+                color: Color(0x14000000),
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
+class _AccentOrb extends StatelessWidget {
+  const _AccentOrb({required this.size, required this.color});
+
+  final double size;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: size,
+    height: size,
+    decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+  );
 }
 
 class _LineSearchField extends StatefulWidget {

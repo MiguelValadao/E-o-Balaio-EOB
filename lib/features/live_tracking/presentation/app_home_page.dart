@@ -103,71 +103,104 @@ class _BottomNavigation extends StatelessWidget {
   final ValueChanged<int> onChanged;
 
   @override
-  Widget build(BuildContext context) => SafeArea(
-    top: false,
-    child: Container(
-      height: 76,
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-      decoration: const BoxDecoration(
-        color: Colors.white,
-        boxShadow: [
-          BoxShadow(
-            color: Color(0x18061F17),
-            blurRadius: 16,
-            offset: Offset(0, -4),
-          ),
-        ],
+  Widget build(BuildContext context) {
+    final animationsDisabled = MediaQuery.of(context).disableAnimations;
+    return SafeArea(
+      top: false,
+      child: Container(
+        height: 76,
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+        decoration: const BoxDecoration(
+          color: Colors.white,
+          boxShadow: [
+            BoxShadow(
+              color: Color(0x18061F17),
+              blurRadius: 16,
+              offset: Offset(0, -4),
+            ),
+          ],
+        ),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final destinationWidth = constraints.maxWidth / 4;
+            return Stack(
+              children: [
+                // One indicator, instead of four independently animated
+                // backgrounds, makes the selected square travel between tabs.
+                AnimatedPositioned(
+                  duration: animationsDisabled
+                      ? Duration.zero
+                      : const Duration(milliseconds: 280),
+                  curve: Curves.easeOutCubic,
+                  left: (destinationWidth * selectedIndex) + 3,
+                  top: 0,
+                  width: destinationWidth - 6,
+                  height: constraints.maxHeight,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF00795E),
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                  ),
+                ),
+                Row(
+                  children: [
+                    _NavigationDestination(
+                      label: 'Mapa',
+                      icon: Icons.map_outlined,
+                      selectedIcon: Icons.map_rounded,
+                      selected: selectedIndex == 0,
+                      onTap: () => onChanged(0),
+                    ),
+                    _NavigationDestination(
+                      label: 'Linhas',
+                      icon: Icons.directions_bus_outlined,
+                      selectedIcon: Icons.directions_bus_rounded,
+                      selected: selectedIndex == 1,
+                      onTap: () => onChanged(1),
+                    ),
+                    _NavigationDestination(
+                      label: 'Favoritos',
+                      icon: Icons.star_outline_rounded,
+                      selectedIcon: Icons.star_rounded,
+                      selected: selectedIndex == 2,
+                      onTap: () => onChanged(2),
+                    ),
+                    _NavigationDestination(
+                      label: 'Mais',
+                      icon: Icons.more_horiz_rounded,
+                      selectedIcon: Icons.more_horiz_rounded,
+                      selected: selectedIndex == 3,
+                      onTap: () => onChanged(3),
+                    ),
+                  ],
+                ),
+              ],
+            );
+          },
+        ),
       ),
-      child: Row(
-        children: const [
-          _NavigationDestination(
-            index: 0,
-            label: 'Mapa',
-            icon: Icons.map_outlined,
-            selectedIcon: Icons.map_rounded,
-          ),
-          _NavigationDestination(
-            index: 1,
-            label: 'Linhas',
-            icon: Icons.directions_bus_outlined,
-            selectedIcon: Icons.directions_bus_rounded,
-          ),
-          _NavigationDestination(
-            index: 2,
-            label: 'Favoritos',
-            icon: Icons.star_outline_rounded,
-            selectedIcon: Icons.star_rounded,
-          ),
-          _NavigationDestination(
-            index: 3,
-            label: 'Mais',
-            icon: Icons.more_horiz_rounded,
-            selectedIcon: Icons.more_horiz_rounded,
-          ),
-        ],
-      ),
-    ),
-  );
+    );
+  }
 }
 
 class _NavigationDestination extends StatelessWidget {
   const _NavigationDestination({
-    required this.index,
     required this.label,
     required this.icon,
     required this.selectedIcon,
+    required this.selected,
+    required this.onTap,
   });
 
-  final int index;
   final String label;
   final IconData icon;
   final IconData selectedIcon;
+  final bool selected;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final navigation = context
-        .findAncestorWidgetOfExactType<_BottomNavigation>()!;
-    final selected = navigation.selectedIndex == index;
     return Expanded(
       child: Semantics(
         selected: selected,
@@ -175,17 +208,9 @@ class _NavigationDestination extends StatelessWidget {
         label: label,
         child: InkWell(
           borderRadius: BorderRadius.circular(16),
-          onTap: () => navigation.onChanged(index),
-          child: AnimatedContainer(
-            duration: MediaQuery.of(context).disableAnimations
-                ? Duration.zero
-                : const Duration(milliseconds: 180),
-            curve: Curves.easeOutCubic,
+          onTap: onTap,
+          child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 5),
-            decoration: BoxDecoration(
-              color: selected ? const Color(0xFF00795E) : Colors.transparent,
-              borderRadius: BorderRadius.circular(15),
-            ),
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
