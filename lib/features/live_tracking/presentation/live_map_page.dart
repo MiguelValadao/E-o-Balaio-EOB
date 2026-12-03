@@ -14,6 +14,7 @@ import '../data/bus_stop_repository.dart';
 import '../data/destination_search_repository.dart';
 import '../data/itinerary_repository.dart';
 import '../domain/trip_recommendation.dart';
+import 'widgets/animated_bus_layer.dart';
 import 'widgets/live_map_widgets.dart';
 
 class LiveMapPage extends StatefulWidget {
@@ -220,14 +221,6 @@ class LiveMapPageState extends State<LiveMapPage> {
               MarkerLayer(
                 markers: [
                   ...stopMarkers,
-                  ...vehicles.map(
-                    (vehicle) => Marker(
-                      point: vehicle.location,
-                      width: 48,
-                      height: 48,
-                      child: BusMarker(vehicle: vehicle),
-                    ),
-                  ),
                   if (userLocation != null)
                     Marker(
                       point: userLocation,
@@ -244,6 +237,7 @@ class LiveMapPageState extends State<LiveMapPage> {
                     ),
                 ],
               ),
+              AnimatedBusLayer(vehicles: vehicles),
               // Code developed by Miguel Valadão. All rights reserved.
             ],
           ),
