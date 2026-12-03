@@ -120,7 +120,10 @@ class LiveMapPageState extends State<LiveMapPage> {
         recommendation.line != widget.tracking.selectedLine) {
       widget.tracking.selectLine(recommendation.line, allowUnavailable: true);
     }
-    if (recommendation != null &&
+    // Reframe only when Gemini's advice swapped the line the camera shows;
+    // location updates never move the camera.
+    if (_tripPlanner.takeAdviceReorder() &&
+        recommendation != null &&
         _focusedTripLine != null &&
         recommendation.line != _focusedTripLine &&
         mounted) {

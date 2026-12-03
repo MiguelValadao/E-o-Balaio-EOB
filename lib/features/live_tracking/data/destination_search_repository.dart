@@ -12,14 +12,36 @@ abstract interface class DestinationSearchRepository {
 /// Uses OpenStreetMap's public geocoder to turn a typed address into a point.
 /// Results are restricted to Belo Horizonte, where this application's route
 /// data is available.
+///
+/// Requests are spaced at least [defaultMinimumInterval] apart, as the
+/// Nominatim usage policy requires; one search can make several requests.
 class NominatimDestinationSearchRepository
     implements DestinationSearchRepository {
-  NominatimDestinationSearchRepository({http.Client? client})
-    : _client = client ?? http.Client(),
-      _ownsClient = client == null;
+  NominatimDestinationSearchRepository({
+    http.Client? client,
+    Duration minimumInterval = defaultMinimumInterval,
+  }) : _client = client ?? http.Client(),
+       _ownsClient = client == null,
+       _minimumInterval = minimumInterval;
+
+  static const defaultMinimumInterval = Duration(seconds: 1);
 
   final http.Client _client;
   final bool _ownsClient;
+  final Duration _minimumInterval;
+
+  /// When the most recently scheduled request may start.
+  DateTime? _lastRequestSlot;
+
+  /// Reserves the next free request slot and waits for it.
+  Future<void> _waitForTurn() async {
+    final now = DateTime.now();
+    final earliest = _lastRequestSlot?.add(_minimumInterval);
+    final slot = earliest != null && earliest.isAfter(now) ? earliest : now;
+    _lastRequestSlot = slot;
+    final wait = slot.difference(now);
+    if (wait > Duration.zero) await Future<void>.delayed(wait);
+  }
 
   @override
   Future<List<Destination>> search(String query) async {
@@ -31,6 +53,7 @@ class NominatimDestinationSearchRepository
       'limit': '5',
       'addressdetails': '0',
     });
+    await _waitForTurn();
     final response = await _client.get(uri, headers: const {
       'User-Agent': 'E-o-Balaio/1.0 (public-transit trip planner)',
       'Accept-Language': 'pt-BR,pt;q=0.9',

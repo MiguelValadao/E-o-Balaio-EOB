@@ -62,6 +62,7 @@ class TripPlannerController extends ChangeNotifier {
   int _adviceToken = 0;
   TripAdvice? _advice;
   bool _isAdvising = false;
+  bool _adviceReordered = false;
   Map<String, int> _activeBuses = const {};
   final Distance _distance = const Distance();
 
@@ -183,7 +184,12 @@ class TripPlannerController extends ChangeNotifier {
     return _destinationRepository.search(query);
   }
 
-  void selectDestination(Destination destination) => _selectDestination(destination);
+  /// The rider's own choice wins over any search still in progress.
+  void selectDestination(Destination destination) {
+    _searchToken++;
+    _isSearching = false;
+    _selectDestination(destination);
+  }
 
   void _selectDestination(Destination destination, {bool notify = true}) {
     _destination = destination;
@@ -192,6 +198,14 @@ class TripPlannerController extends ChangeNotifier {
     _recalculate();
     _requestAdvice();
     if (notify) notifyListeners();
+  }
+
+  /// Whether advice has moved a different line to the front since the last
+  /// call. Location updates never set this.
+  bool takeAdviceReorder() {
+    final reordered = _adviceReordered;
+    _adviceReordered = false;
+    return reordered;
   }
 
   /// Bus counts per line, used as context for the next advice request.
@@ -222,31 +236,52 @@ class TripPlannerController extends ChangeNotifier {
       }
       if (token != _adviceToken) return;
       _isAdvising = false;
-      _advice = advice;
-      _applyAdvice();
+      _advice = advice == null ? null : _withCandidateAlternatives(advice);
+      _adviceReordered = _applyAdvice();
       notifyListeners();
     }());
   }
 
+  /// Keeps only the notes about other lines the planner actually found, so
+  /// the rider never sees a line outside the app's data.
+  TripAdvice _withCandidateAlternatives(TripAdvice advice) {
+    final best = _lineKey(advice.bestLine);
+    final candidates = {for (final trip in _recommendations) _lineKey(trip.line)};
+    final seen = <String>{};
+    return TripAdvice(
+      bestLine: advice.bestLine,
+      reason: advice.reason,
+      alternatives: [
+        for (final note in advice.alternatives)
+          if (_lineKey(note.line) != best &&
+              candidates.contains(_lineKey(note.line)) &&
+              seen.add(_lineKey(note.line)))
+            note,
+      ],
+    );
+  }
+
   /// Moves the advised line to the front of the recommendations, or drops
-  /// the advice when it names a line the planner did not find.
-  void _applyAdvice() {
+  /// the advice when it names a line the planner did not find. Returns
+  /// whether the front line changed.
+  bool _applyAdvice() {
     final advice = _advice;
-    if (advice == null) return;
+    if (advice == null) return false;
     final advised = _lineKey(advice.bestLine);
     final index = _recommendations.indexWhere(
       (trip) => _lineKey(trip.line) == advised,
     );
     if (index == -1) {
       _advice = null;
-      return;
+      return false;
     }
-    if (index == 0) return;
+    if (index == 0) return false;
     _recommendations = [
       _recommendations[index],
       for (final (i, trip) in _recommendations.indexed)
         if (i != index) trip,
     ];
+    return true;
   }
 
   static String _lineKey(String line) => line.trim().toUpperCase();
@@ -414,6 +449,9 @@ class TripPlannerController extends ChangeNotifier {
 
   @override
   void dispose() {
+    // Requests still in flight must not notify a disposed controller.
+    _searchToken++;
+    _adviceToken++;
     if (_destinationRepository is NominatimDestinationSearchRepository) {
       // ignore: unnecessary_cast
       (_destinationRepository as NominatimDestinationSearchRepository).dispose();

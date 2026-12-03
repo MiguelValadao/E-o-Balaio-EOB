@@ -331,6 +331,105 @@ void main() {
       expect(advisor.calls, hasLength(1));
     });
 
+    test('keeps only alternatives that are other candidate lines', () async {
+      final controller = await _plannedTwoLines(
+        _FakeAdvisor(
+          (_) async => const TripAdvice(
+            bestLine: 'A',
+            reason: 'Motivo.',
+            alternatives: [
+              LineNote(line: '9250', note: 'Inventada.'),
+              LineNote(line: 'a', note: 'A própria melhor.'),
+              LineNote(line: ' b ', note: 'Para longe.'),
+            ],
+          ),
+        ),
+      );
+
+      await controller.search('destino');
+      await pumpEventQueue();
+
+      expect(controller.advice!.alternatives.map((note) => note.note), [
+        'Para longe.',
+      ]);
+    });
+
+    test('reports a reorder caused by advice exactly once', () async {
+      final controller = await _plannedTwoLines(
+        _FakeAdvisor((_) async => _advice('B')),
+      );
+
+      await controller.search('destino');
+      expect(controller.takeAdviceReorder(), isFalse);
+      await pumpEventQueue();
+
+      expect(controller.takeAdviceReorder(), isTrue);
+      expect(controller.takeAdviceReorder(), isFalse);
+    });
+
+    test('a location change never reports an advice reorder', () async {
+      final controller = await _plannedTwoLines(_FakeAdvisor((_) async => null));
+
+      await controller.search('destino');
+      await pumpEventQueue();
+      controller.updateOrigin(const LatLng(0.0065, 0));
+
+      expect(controller.takeAdviceReorder(), isFalse);
+    });
+
+    test('does not notify after dispose when advice lands late', () async {
+      final pending = Completer<TripAdvice?>();
+      final controller = TripPlannerController(
+        destinationRepository: _FakeGeocoder({
+          'destino': [_at('Destino', 0.030)],
+        }),
+        stopRepository: _FakeStops([
+          BusStop(location: const LatLng(0.008, 0), lines: const {'A'}),
+          BusStop(location: const LatLng(0.030, 0), lines: const {'A'}),
+        ]),
+        itineraryRepository: const _FakeItineraries([
+          Itinerary(
+            id: 1,
+            line: 'A',
+            subline: null,
+            path: null,
+            declaredLengthMeters: null,
+            points: [LatLng(0, 0), LatLng(0.04, 0)],
+          ),
+        ]),
+        tripAdvisor: _FakeAdvisor((_) => pending.future),
+      );
+      await controller.load();
+      controller.updateOrigin(const LatLng(0.006, 0));
+      await controller.search('destino');
+
+      controller.dispose();
+      pending.complete(_advice('A'));
+      await pumpEventQueue();
+    });
+
+    test('picking a destination cancels a search still in progress', () async {
+      final slow = Completer<List<PlaceSuggestion>>();
+      final controller = _planner(
+        geocoder: _FakeGeocoder({
+          'novo': [_at('Novo', 0.020)],
+        }),
+        placeInterpreter: _FakeInterpreter((_) => slow.future),
+      );
+      await controller.load();
+      controller.updateOrigin(const LatLng(0.006, 0));
+
+      final search = controller.search('busca lenta');
+      final picked = _at('Escolhido', 0.030);
+      controller.selectDestination(picked);
+      expect(controller.isSearching, isFalse);
+      slow.complete(const [PlaceSuggestion(name: 'N', address: 'novo')]);
+      await search;
+
+      expect(controller.destination, same(picked));
+      expect(controller.isSearching, isFalse);
+    });
+
     test('keeps the advised line first when the location moves', () async {
       final controller = await _plannedTwoLines(
         _FakeAdvisor((_) async => _advice('B')),
