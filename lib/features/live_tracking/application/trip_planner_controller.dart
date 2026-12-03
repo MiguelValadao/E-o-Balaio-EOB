@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -13,6 +14,7 @@ import '../domain/destination.dart';
 import '../domain/itinerary.dart';
 import '../domain/place_suggestion.dart';
 import '../domain/route_projection.dart';
+import '../domain/trip_advice.dart';
 import '../domain/trip_recommendation.dart';
 
 /// Finds direct trips from the user's position to an entered destination.
@@ -55,9 +57,12 @@ class TripPlannerController extends ChangeNotifier {
   final BusStopRepository _stopRepository;
   final ItineraryRepository _itineraryRepository;
   final PlaceInterpreter _placeInterpreter;
-  // ignore: unused_field
   final TripAdvisor _tripAdvisor;
   int _searchToken = 0;
+  int _adviceToken = 0;
+  TripAdvice? _advice;
+  bool _isAdvising = false;
+  Map<String, int> _activeBuses = const {};
   final Distance _distance = const Distance();
 
   List<BusStop> _stops = const [];
@@ -80,6 +85,8 @@ class TripPlannerController extends ChangeNotifier {
       _recommendations.isEmpty ? null : _recommendations.first;
   String? get errorMessage => _errorMessage;
   bool get isSearching => _isSearching;
+  TripAdvice? get advice => _advice;
+  bool get isAdvising => _isAdvising;
 
   Future<void> load() async {
     try {
@@ -181,9 +188,68 @@ class TripPlannerController extends ChangeNotifier {
   void _selectDestination(Destination destination, {bool notify = true}) {
     _destination = destination;
     _errorMessage = null;
+    _advice = null;
     _recalculate();
+    _requestAdvice();
     if (notify) notifyListeners();
   }
+
+  /// Bus counts per line, used as context for the next advice request.
+  void updateActiveBuses(Map<String, int> activeBuses) {
+    _activeBuses = Map.unmodifiable(activeBuses);
+  }
+
+  /// Asks the advisor which of the current recommendations is best. Late
+  /// answers for a destination the rider has since left are dropped.
+  void _requestAdvice() {
+    final token = ++_adviceToken;
+    final destination = _destination;
+    if (destination == null || _recommendations.isEmpty) {
+      _isAdvising = false;
+      return;
+    }
+    _isAdvising = true;
+    unawaited(() async {
+      TripAdvice? advice;
+      try {
+        advice = await _tripAdvisor.advise(
+          destinationName: destination.label,
+          candidates: _recommendations,
+          activeBuses: _activeBuses,
+        );
+      } catch (_) {
+        advice = null;
+      }
+      if (token != _adviceToken) return;
+      _isAdvising = false;
+      _advice = advice;
+      _applyAdvice();
+      notifyListeners();
+    }());
+  }
+
+  /// Moves the advised line to the front of the recommendations, or drops
+  /// the advice when it names a line the planner did not find.
+  void _applyAdvice() {
+    final advice = _advice;
+    if (advice == null) return;
+    final advised = _lineKey(advice.bestLine);
+    final index = _recommendations.indexWhere(
+      (trip) => _lineKey(trip.line) == advised,
+    );
+    if (index == -1) {
+      _advice = null;
+      return;
+    }
+    if (index == 0) return;
+    _recommendations = [
+      _recommendations[index],
+      for (final (i, trip) in _recommendations.indexed)
+        if (i != index) trip,
+    ];
+  }
+
+  static String _lineKey(String line) => line.trim().toUpperCase();
 
   void _recalculate() {
     final origin = _origin;
@@ -222,6 +288,7 @@ class TripPlannerController extends ChangeNotifier {
     }
     _recommendations = candidatesByLine.values.toList()
       ..sort((first, second) => _score(first).compareTo(_score(second)));
+    _applyAdvice();
     if (_recommendations.isEmpty) {
       _errorMessage =
           'Nenhuma linha direta atende esse destino a partir da sua localização.';

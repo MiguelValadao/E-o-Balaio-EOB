@@ -6,10 +6,13 @@ import 'package:eob/features/live_tracking/data/destination_search_repository.da
 import 'package:eob/features/live_tracking/data/gemini_client.dart';
 import 'package:eob/features/live_tracking/data/itinerary_repository.dart';
 import 'package:eob/features/live_tracking/data/place_interpreter.dart';
+import 'package:eob/features/live_tracking/data/trip_advisor.dart';
 import 'package:eob/features/live_tracking/domain/bus_stop.dart';
 import 'package:eob/features/live_tracking/domain/destination.dart';
 import 'package:eob/features/live_tracking/domain/itinerary.dart';
 import 'package:eob/features/live_tracking/domain/place_suggestion.dart';
+import 'package:eob/features/live_tracking/domain/trip_advice.dart';
+import 'package:eob/features/live_tracking/domain/trip_recommendation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:latlong2/latlong.dart';
 
@@ -17,15 +20,20 @@ import 'package:latlong2/latlong.dart';
 TripPlannerController _planner({
   required _FakeGeocoder geocoder,
   PlaceInterpreter placeInterpreter = const NoOpPlaceInterpreter(),
+  TripAdvisor tripAdvisor = const NoOpTripAdvisor(),
   List<String> lines = const ['100'],
+  List<BusStop>? stops,
 }) {
   final controller = TripPlannerController(
     destinationRepository: geocoder,
-    stopRepository: _FakeStops([
-      BusStop(location: const LatLng(0.008, 0), lines: lines.toSet()),
-      BusStop(location: const LatLng(0.020, 0), lines: lines.toSet()),
-      BusStop(location: const LatLng(0.030, 0), lines: lines.toSet()),
-    ]),
+    stopRepository: _FakeStops(
+      stops ??
+          [
+            BusStop(location: const LatLng(0.008, 0), lines: lines.toSet()),
+            BusStop(location: const LatLng(0.020, 0), lines: lines.toSet()),
+            BusStop(location: const LatLng(0.030, 0), lines: lines.toSet()),
+          ],
+    ),
     itineraryRepository: _FakeItineraries([
       for (final (index, line) in lines.indexed)
         Itinerary(
@@ -38,6 +46,7 @@ TripPlannerController _planner({
         ),
     ]),
     placeInterpreter: placeInterpreter,
+    tripAdvisor: tripAdvisor,
   );
   addTearDown(controller.dispose);
   return controller;
@@ -45,6 +54,33 @@ TripPlannerController _planner({
 
 Destination _at(String label, double latitude) =>
     Destination(label: label, location: LatLng(latitude, 0));
+
+/// Lines A and B on the same road. A stops at the destination; B stops 1.1 km
+/// short of it, so the local ranking puts A first.
+Future<TripPlannerController> _plannedTwoLines(_FakeAdvisor advisor) async {
+  final controller = _planner(
+    geocoder: _FakeGeocoder({
+      'destino': [_at('Destino', 0.030)],
+      'longe': [const Destination(label: 'Longe', location: LatLng(1, 1))],
+    }),
+    tripAdvisor: advisor,
+    lines: const ['A', 'B'],
+    stops: [
+      BusStop(location: const LatLng(0.008, 0), lines: const {'A', 'B'}),
+      BusStop(location: const LatLng(0.020, 0), lines: const {'A', 'B'}),
+      BusStop(location: const LatLng(0.030, 0), lines: const {'A'}),
+    ],
+  );
+  await controller.load();
+  controller.updateOrigin(const LatLng(0.006, 0));
+  return controller;
+}
+
+TripAdvice _advice(String line) => TripAdvice(
+  bestLine: line,
+  reason: 'Motivo $line.',
+  alternatives: const [LineNote(line: 'A', note: 'Nota A.')],
+);
 
 void main() {
   group('search with a place interpreter', () {
@@ -178,6 +214,164 @@ void main() {
       expect(controller.isSearching, isFalse);
     });
   });
+
+  group('advice', () {
+    test('asks for advice after a destination is planned', () async {
+      final pending = Completer<TripAdvice?>();
+      final advisor = _FakeAdvisor((_) => pending.future);
+      final controller = await _plannedTwoLines(advisor);
+      controller.updateActiveBuses(const {'A': 2});
+
+      await controller.search('destino');
+
+      expect(controller.isAdvising, isTrue);
+      expect(controller.advice, isNull);
+      expect(advisor.calls.single.destinationName, 'Destino');
+      expect(advisor.calls.single.lines, ['A', 'B']);
+      expect(advisor.calls.single.activeBuses, {'A': 2});
+
+      pending.complete(_advice('A'));
+      await pumpEventQueue();
+
+      expect(controller.isAdvising, isFalse);
+      expect(controller.advice!.reason, 'Motivo A.');
+      expect(controller.bestRecommendation!.line, 'A');
+    });
+
+    test('moves the advised line to the front', () async {
+      final controller = await _plannedTwoLines(
+        _FakeAdvisor((_) async => _advice('B')),
+      );
+
+      await controller.search('destino');
+      await pumpEventQueue();
+
+      expect(controller.recommendations.map((trip) => trip.line), ['B', 'A']);
+      expect(controller.bestRecommendation!.line, 'B');
+    });
+
+    test('matches the line ignoring case and spacing', () async {
+      final controller = await _plannedTwoLines(
+        _FakeAdvisor((_) async => _advice(' b ')),
+      );
+
+      await controller.search('destino');
+      await pumpEventQueue();
+
+      expect(controller.advice, isNotNull);
+      expect(controller.bestRecommendation!.line, 'B');
+    });
+
+    test('discards advice naming a line that is not a candidate', () async {
+      final controller = await _plannedTwoLines(
+        _FakeAdvisor((_) async => _advice('Z')),
+      );
+
+      await controller.search('destino');
+      await pumpEventQueue();
+
+      expect(controller.advice, isNull);
+      expect(controller.recommendations.map((trip) => trip.line), ['A', 'B']);
+    });
+
+    test('keeps the local ranking when the advisor throws', () async {
+      final controller = await _plannedTwoLines(
+        _FakeAdvisor((_) async => throw const GeminiException('offline')),
+      );
+
+      await controller.search('destino');
+      await pumpEventQueue();
+
+      expect(controller.advice, isNull);
+      expect(controller.isAdvising, isFalse);
+      expect(controller.bestRecommendation!.line, 'A');
+    });
+
+    test('ignores advice for a destination the rider already left', () async {
+      final firstAdvice = Completer<TripAdvice?>();
+      final advisor = _FakeAdvisor(
+        (call) => call.destinationName == 'Destino'
+            ? firstAdvice.future
+            : Future.value(_advice('A')),
+      );
+      final controller = await _plannedTwoLines(advisor);
+
+      await controller.search('destino');
+      controller.selectDestination(_at('Outro', 0.031));
+      await pumpEventQueue();
+      firstAdvice.complete(_advice('B'));
+      await pumpEventQueue();
+
+      expect(controller.advice!.reason, 'Motivo A.');
+      expect(controller.bestRecommendation!.line, 'A');
+      expect(controller.isAdvising, isFalse);
+    });
+
+    test('does not ask for advice when there are no recommendations', () async {
+      final advisor = _FakeAdvisor((_) async => _advice('A'));
+      final controller = await _plannedTwoLines(advisor);
+
+      await controller.search('longe');
+      await pumpEventQueue();
+
+      expect(controller.recommendations, isEmpty);
+      expect(advisor.calls, isEmpty);
+      expect(controller.isAdvising, isFalse);
+    });
+
+    test('does not ask for advice again when only the location moves', () async {
+      final advisor = _FakeAdvisor((_) async => _advice('A'));
+      final controller = await _plannedTwoLines(advisor);
+
+      await controller.search('destino');
+      await pumpEventQueue();
+      controller.updateOrigin(const LatLng(0.0065, 0));
+      await pumpEventQueue();
+
+      expect(advisor.calls, hasLength(1));
+    });
+
+    test('keeps the advised line first when the location moves', () async {
+      final controller = await _plannedTwoLines(
+        _FakeAdvisor((_) async => _advice('B')),
+      );
+
+      await controller.search('destino');
+      await pumpEventQueue();
+      controller.updateOrigin(const LatLng(0.0065, 0));
+
+      expect(controller.advice, isNotNull);
+      expect(controller.bestRecommendation!.line, 'B');
+    });
+  });
+}
+
+typedef _AdviceCall = ({
+  String destinationName,
+  List<String> lines,
+  Map<String, int> activeBuses,
+});
+
+class _FakeAdvisor implements TripAdvisor {
+  _FakeAdvisor(this._advise);
+
+  final Future<TripAdvice?> Function(_AdviceCall call) _advise;
+  final calls = <_AdviceCall>[];
+
+  @override
+  Future<TripAdvice?> advise({
+    required String destinationName,
+    required List<TripRecommendation> candidates,
+    required Map<String, int> activeBuses,
+  }) {
+    final call = (
+      destinationName: destinationName,
+      lines: [for (final trip in candidates) trip.line],
+      activeBuses: activeBuses,
+    );
+    calls.add(call);
+    return _advise(call);
+  }
 }
 
 class _FakeInterpreter implements PlaceInterpreter {
