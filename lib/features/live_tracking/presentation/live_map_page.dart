@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 
+import '../../../core/config/ai_config.dart';
 import '../../../core/config/app_constants.dart';
 import '../application/arrival_estimate_controller.dart';
 import '../application/bus_stop_controller.dart';
@@ -12,7 +13,10 @@ import '../application/trip_planner_controller.dart';
 import '../application/user_location_controller.dart';
 import '../data/bus_stop_repository.dart';
 import '../data/destination_search_repository.dart';
+import '../data/gemini_client.dart';
 import '../data/itinerary_repository.dart';
+import '../data/place_interpreter.dart';
+import '../data/trip_advisor.dart';
 import '../domain/trip_recommendation.dart';
 import 'widgets/animated_bus_layer.dart';
 import 'widgets/live_map_widgets.dart';
@@ -38,6 +42,12 @@ class LiveMapPageState extends State<LiveMapPage> {
   final _itineraryRepository = AssetItineraryRepository();
   late final ArrivalEstimateController _arrivals;
   late final TripPlannerController _tripPlanner;
+  final GeminiClient? _gemini = AiConfig.isEnabled
+      ? GeminiClient(apiKey: AiConfig.apiKey)
+      : null;
+
+  /// The line whose trip the camera last framed.
+  String? _focusedTripLine;
 
   @override
   void initState() {
@@ -47,6 +57,12 @@ class LiveMapPageState extends State<LiveMapPage> {
       destinationRepository: NominatimDestinationSearchRepository(),
       stopRepository: const AssetBusStopRepository(),
       itineraryRepository: _itineraryRepository,
+      placeInterpreter: _gemini == null
+          ? const NoOpPlaceInterpreter()
+          : GeminiPlaceInterpreter(_gemini),
+      tripAdvisor: _gemini == null
+          ? const NoOpTripAdvisor()
+          : GeminiTripAdvisor(_gemini),
     );
     widget.tracking.addListener(_onTrackingChanged);
     widget.stops.addListener(_onStopsChanged);
@@ -69,10 +85,16 @@ class LiveMapPageState extends State<LiveMapPage> {
       ..dispose();
     widget.userLocation.removeListener(_onLocationChanged);
     _mapController.dispose();
+    _gemini?.dispose();
     super.dispose();
   }
 
   void _onTrackingChanged() {
+    final activeBuses = <String, int>{};
+    for (final vehicle in widget.tracking.vehicles) {
+      activeBuses[vehicle.line] = (activeBuses[vehicle.line] ?? 0) + 1;
+    }
+    _tripPlanner.updateActiveBuses(activeBuses);
     _syncArrivalEstimate();
     if (!mounted) return;
     setState(() {});
@@ -97,6 +119,12 @@ class LiveMapPageState extends State<LiveMapPage> {
     if (recommendation != null &&
         recommendation.line != widget.tracking.selectedLine) {
       widget.tracking.selectLine(recommendation.line, allowUnavailable: true);
+    }
+    if (recommendation != null &&
+        _focusedTripLine != null &&
+        recommendation.line != _focusedTripLine &&
+        mounted) {
+      _focusTripRecommendation(recommendation);
     }
     _syncArrivalEstimate();
     if (mounted) setState(() {});
@@ -149,6 +177,7 @@ class LiveMapPageState extends State<LiveMapPage> {
   }
 
   void _focusTripRecommendation(TripRecommendation recommendation) {
+    _focusedTripLine = recommendation.line;
     _mapController.fitCamera(
       CameraFit.bounds(
         bounds: LatLngBounds.fromPoints([
@@ -266,6 +295,8 @@ class LiveMapPageState extends State<LiveMapPage> {
                 destinationMatches: _tripPlanner.destinationMatches,
                 recommendation: tripRecommendation,
                 errorMessage: _tripPlanner.errorMessage,
+                advice: _tripPlanner.advice,
+                isAdvising: _tripPlanner.isAdvising,
                 onSearch: _searchDestination,
                 onDestinationSelected: (destination) {
                   _tripPlanner.selectDestination(destination);

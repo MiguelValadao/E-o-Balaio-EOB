@@ -6,6 +6,7 @@ import '../../application/arrival_estimate_controller.dart';
 import '../../domain/bus_stop.dart';
 import '../../domain/bus_position.dart';
 import '../../domain/destination.dart';
+import '../../domain/trip_advice.dart';
 import '../../domain/trip_recommendation.dart';
 
 class MapHeader extends StatelessWidget {
@@ -360,6 +361,89 @@ class LinePanel extends StatelessWidget {
   }
 }
 
+/// Gemini's reason for the best line and notes on the others, or the static
+/// hint when there is no advice.
+class _TripAdviceDetails extends StatefulWidget {
+  const _TripAdviceDetails({required this.advice, required this.isAdvising});
+
+  final TripAdvice? advice;
+  final bool isAdvising;
+
+  @override
+  State<_TripAdviceDetails> createState() => _TripAdviceDetailsState();
+}
+
+class _TripAdviceDetailsState extends State<_TripAdviceDetails> {
+  static const _textStyle = TextStyle(fontSize: 11, color: Color(0xFF3D5651));
+
+  bool _showAlternatives = false;
+
+  @override
+  void didUpdateWidget(_TripAdviceDetails oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.advice, widget.advice)) _showAlternatives = false;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final advice = widget.advice;
+    if (advice == null) {
+      return Text(
+        widget.isAdvising
+            ? 'Analisando as linhas…'
+            : 'O ponto marcado está no sentido do destino.',
+        style: _textStyle,
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          advice.reason,
+          maxLines: 3,
+          overflow: TextOverflow.ellipsis,
+          style: _textStyle,
+        ),
+        if (advice.alternatives.isNotEmpty) ...[
+          InkWell(
+            onTap: () => setState(() => _showAlternatives = !_showAlternatives),
+            borderRadius: BorderRadius.circular(6),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text(
+                    'Outras linhas',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF1F3B36),
+                    ),
+                  ),
+                  Icon(
+                    _showAlternatives
+                        ? Icons.expand_less_rounded
+                        : Icons.expand_more_rounded,
+                    size: 18,
+                    color: const Color(0xFF1F3B36),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (_showAlternatives)
+            for (final note in advice.alternatives)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 3),
+                child: Text('Linha ${note.line} — ${note.note}', style: _textStyle),
+              ),
+        ],
+      ],
+    );
+  }
+}
+
 class TripPlannerPanel extends StatefulWidget {
   const TripPlannerPanel({
     super.key,
@@ -370,6 +454,8 @@ class TripPlannerPanel extends StatefulWidget {
     required this.errorMessage,
     required this.onSearch,
     required this.onDestinationSelected,
+    this.advice,
+    this.isAdvising = false,
   });
 
   final bool isSearching;
@@ -377,6 +463,10 @@ class TripPlannerPanel extends StatefulWidget {
   final List<Destination> destinationMatches;
   final TripRecommendation? recommendation;
   final String? errorMessage;
+
+  /// Gemini's explanation of why [recommendation] is the best line.
+  final TripAdvice? advice;
+  final bool isAdvising;
   final ValueChanged<String> onSearch;
   final ValueChanged<Destination> onDestinationSelected;
 
@@ -486,10 +576,7 @@ class _TripPlannerPanelState extends State<TripPlannerPanel> {
               ],
             ),
             const SizedBox(height: 3),
-            const Text(
-              'O ponto marcado está no sentido do destino.',
-              style: TextStyle(fontSize: 11, color: Color(0xFF3D5651)),
-            ),
+            _TripAdviceDetails(advice: widget.advice, isAdvising: widget.isAdvising),
           ],
           if (widget.errorMessage != null) ...[
             const SizedBox(height: 7),
