@@ -6,9 +6,12 @@ import 'package:latlong2/latlong.dart';
 import '../data/bus_stop_repository.dart';
 import '../data/destination_search_repository.dart';
 import '../data/itinerary_repository.dart';
+import '../data/place_interpreter.dart';
+import '../data/trip_advisor.dart';
 import '../domain/bus_stop.dart';
 import '../domain/destination.dart';
 import '../domain/itinerary.dart';
+import '../domain/place_suggestion.dart';
 import '../domain/route_projection.dart';
 import '../domain/trip_recommendation.dart';
 
@@ -24,9 +27,13 @@ class TripPlannerController extends ChangeNotifier {
     required DestinationSearchRepository destinationRepository,
     required BusStopRepository stopRepository,
     required ItineraryRepository itineraryRepository,
+    PlaceInterpreter placeInterpreter = const NoOpPlaceInterpreter(),
+    TripAdvisor tripAdvisor = const NoOpTripAdvisor(),
   }) : _destinationRepository = destinationRepository,
        _stopRepository = stopRepository,
-       _itineraryRepository = itineraryRepository;
+       _itineraryRepository = itineraryRepository,
+       _placeInterpreter = placeInterpreter,
+       _tripAdvisor = tripAdvisor;
 
   static const _maximumDestinationRouteOffsetMeters = 900.0;
   static const _maximumStopRouteOffsetMeters = 250.0;
@@ -41,9 +48,16 @@ class TripPlannerController extends ChangeNotifier {
   /// travel, before that stop counts as walking backwards.
   static const _maximumBacktrackMeters = 350.0;
 
+  /// Geocoded matches closer than this to an earlier match are the same place.
+  static const _duplicateMatchMeters = 100.0;
+
   final DestinationSearchRepository _destinationRepository;
   final BusStopRepository _stopRepository;
   final ItineraryRepository _itineraryRepository;
+  final PlaceInterpreter _placeInterpreter;
+  // ignore: unused_field
+  final TripAdvisor _tripAdvisor;
+  int _searchToken = 0;
   final Distance _distance = const Distance();
 
   List<BusStop> _stops = const [];
@@ -100,11 +114,14 @@ class TripPlannerController extends ChangeNotifier {
       notifyListeners();
       return;
     }
+    final token = ++_searchToken;
     _isSearching = true;
     _errorMessage = null;
     notifyListeners();
     try {
-      _destinationMatches = await _destinationRepository.search(query);
+      final matches = await _findDestinations(query, token);
+      if (token != _searchToken) return;
+      _destinationMatches = matches;
       if (_destinationMatches.isEmpty) {
         _destination = null;
         _recommendations = const [];
@@ -112,14 +129,51 @@ class TripPlannerController extends ChangeNotifier {
       } else {
         _selectDestination(_destinationMatches.first, notify: false);
       }
-    } on DestinationSearchException {
-      _errorMessage = 'Não foi possível localizar esse endereço agora.';
     } catch (_) {
+      if (token != _searchToken) return;
       _errorMessage = 'Não foi possível localizar esse endereço agora.';
     } finally {
-      _isSearching = false;
-      notifyListeners();
+      if (token == _searchToken) {
+        _isSearching = false;
+        notifyListeners();
+      }
     }
+  }
+
+  /// Geocodes the places the interpreter suggests for [query], or [query]
+  /// itself when the interpreter fails or none of its places is found.
+  Future<List<Destination>> _findDestinations(String query, int token) async {
+    List<PlaceSuggestion> suggestions;
+    try {
+      suggestions = await _placeInterpreter.interpret(query);
+    } catch (_) {
+      suggestions = const [];
+    }
+    if (token != _searchToken) return const [];
+
+    final matches = <Destination>[];
+    for (final suggestion in suggestions) {
+      final List<Destination> hits;
+      try {
+        hits = await _destinationRepository.search(suggestion.address);
+      } catch (_) {
+        continue;
+      }
+      if (token != _searchToken) return const [];
+      if (hits.isEmpty) continue;
+      final hit = hits.first;
+      final isDuplicate = matches.any(
+        (match) =>
+            _distance.as(LengthUnit.Meter, match.location, hit.location) <
+            _duplicateMatchMeters,
+      );
+      if (isDuplicate) continue;
+      matches.add(
+        Destination(label: '${suggestion.name}, ${hit.label}', location: hit.location),
+      );
+    }
+    if (matches.isNotEmpty) return matches;
+    return _destinationRepository.search(query);
   }
 
   void selectDestination(Destination destination) => _selectDestination(destination);
