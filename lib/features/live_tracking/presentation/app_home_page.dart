@@ -8,6 +8,7 @@ import '../application/live_tracking_controller.dart';
 import '../application/user_location_controller.dart';
 import '../data/bus_stop_repository.dart';
 import '../data/eob_repository.dart';
+import '../data/favorites_repository.dart';
 import 'lines_page.dart';
 import 'live_map_page.dart';
 
@@ -23,7 +24,9 @@ class _AppHomePageState extends State<AppHomePage> {
   late final LiveTrackingController _tracking;
   late final UserLocationController _userLocation;
   late final BusStopController _stops;
-  final _favorites = FavoritesController();
+  final _favorites = FavoritesController(
+    repository: SqliteFavoritesRepository(),
+  );
   var _selectedIndex = 0;
 
   @override
@@ -36,6 +39,7 @@ class _AppHomePageState extends State<AppHomePage> {
     _userLocation.addListener(_syncUserLocation);
     _tracking.start();
     unawaited(_stops.load());
+    unawaited(_favorites.load());
   }
 
   @override
@@ -54,7 +58,7 @@ class _AppHomePageState extends State<AppHomePage> {
   void _syncUserLocation() => _stops.updateUserLocation(_userLocation.location);
 
   void _openLineOnMap(String line) {
-    _tracking.selectLine(line);
+    _tracking.selectLine(line, allowUnavailable: true);
     setState(() => _selectedIndex = 0);
     WidgetsBinding.instance.addPostFrameCallback(
       (_) => _mapKey.currentState?.focusSelectedLine(),
@@ -253,7 +257,7 @@ class _FavoritesPage extends StatelessWidget {
   Widget build(BuildContext context) => AnimatedBuilder(
     animation: Listenable.merge([tracking, favorites]),
     builder: (context, _) {
-      final lines = tracking.lines.where(favorites.contains).toList();
+      final lines = favorites.lines.toList()..sort();
       return Scaffold(
         backgroundColor: const Color(0xFFF5F8F6),
         body: SafeArea(
@@ -273,12 +277,38 @@ class _FavoritesPage extends StatelessWidget {
                 ),
                 const SizedBox(height: 6),
                 const Text(
-                  'Suas linhas salvas nesta sessão.',
+                  'Suas linhas salvas neste dispositivo.',
                   style: TextStyle(color: Color(0xFF4E6861)),
                 ),
+                if (favorites.isReady && favorites.errorMessage != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Text(
+                      favorites.errorMessage!,
+                      style: const TextStyle(color: Color(0xFFAF3A35)),
+                    ),
+                  ),
                 const SizedBox(height: 24),
                 Expanded(
-                  child: lines.isEmpty
+                  child: favorites.isLoading
+                      ? const Center(child: CircularProgressIndicator())
+                      : !favorites.isReady
+                      ? Center(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                favorites.errorMessage ??
+                                    'Favoritos indisponíveis.',
+                              ),
+                              TextButton(
+                                onPressed: favorites.load,
+                                child: const Text('Tentar novamente'),
+                              ),
+                            ],
+                          ),
+                        )
+                      : lines.isEmpty
                       ? const Center(
                           child: Text(
                             'Marque uma linha com a estrela para vê-la aqui.',
@@ -307,9 +337,18 @@ class _FavoritesPage extends StatelessWidget {
                               ),
                             ),
                             subtitle: Text(
-                              '${tracking.vehicles.where((vehicle) => vehicle.line == lines[index]).length} ônibus em operação',
+                              tracking.lines.contains(lines[index])
+                                  ? '${tracking.vehicles.where((vehicle) => vehicle.line == lines[index]).length} ônibus em operação'
+                                  : 'Sem veículos disponíveis no momento',
                             ),
-                            trailing: const Icon(Icons.chevron_right_rounded),
+                            trailing: IconButton(
+                              tooltip: 'Remover dos favoritos',
+                              icon: const Icon(
+                                Icons.star_rounded,
+                                color: Color(0xFFE5A826),
+                              ),
+                              onPressed: () => favorites.toggle(lines[index]),
+                            ),
                             onTap: () => onLineSelected(lines[index]),
                           ),
                         ),

@@ -126,6 +126,24 @@ class _LinesPageState extends State<LinesPage> {
                       onPressed: _useLocation,
                     ),
                   ],
+                  if (widget.favorites.errorMessage != null) ...[
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            widget.favorites.errorMessage!,
+                            style: const TextStyle(color: Color(0xFFAF3A35)),
+                          ),
+                        ),
+                        if (!widget.favorites.isReady)
+                          TextButton(
+                            onPressed: widget.favorites.load,
+                            child: const Text('Tentar novamente'),
+                          ),
+                      ],
+                    ),
+                  ],
                   const SizedBox(height: 16),
                   Expanded(
                     child: lines.isEmpty
@@ -146,9 +164,9 @@ class _LinesPageState extends State<LinesPage> {
                                 isSelected:
                                     line == widget.tracking.selectedLine,
                                 isFavorite: widget.favorites.contains(line),
+                                favoritesReady: widget.favorites.isReady,
                                 distance: _nearestDistance(vehicles),
-                                onFavorite: () =>
-                                    widget.favorites.toggle(line),
+                                onFavorite: () => widget.favorites.toggle(line),
                                 onTap: () => widget.onLineSelected(line),
                               );
                             },
@@ -166,7 +184,12 @@ class _LinesPageState extends State<LinesPage> {
   List<String> _filteredLines() {
     var lines = widget.tracking.filteredLines;
     if (_filter == LineFilter.favorites) {
-      lines = lines.where(widget.favorites.contains).toList(growable: false);
+      final query = widget.tracking.lineQuery.trim().toUpperCase();
+      lines =
+          widget.favorites.lines
+              .where((line) => line.toUpperCase().contains(query))
+              .toList()
+            ..sort();
     }
     if (_filter == LineFilter.nearby && widget.userLocation.location != null) {
       lines = lines.toList()
@@ -222,18 +245,12 @@ class _LinesTopAccent extends StatelessWidget {
             Positioned(
               top: -112,
               right: -54,
-              child: _AccentOrb(
-                size: 226,
-                color: Color(0x1FFFFFFF),
-              ),
+              child: _AccentOrb(size: 226, color: Color(0x1FFFFFFF)),
             ),
             Positioned(
               bottom: -68,
               left: -34,
-              child: _AccentOrb(
-                size: 144,
-                color: Color(0x14000000),
-              ),
+              child: _AccentOrb(size: 144, color: Color(0x14000000)),
             ),
           ],
         ),
@@ -363,6 +380,7 @@ class _LineCard extends StatelessWidget {
     required this.vehicles,
     required this.isSelected,
     required this.isFavorite,
+    required this.favoritesReady,
     required this.distance,
     required this.onFavorite,
     required this.onTap,
@@ -372,6 +390,7 @@ class _LineCard extends StatelessWidget {
   final List<BusPosition> vehicles;
   final bool isSelected;
   final bool isFavorite;
+  final bool favoritesReady;
   final double? distance;
   final VoidCallback onFavorite;
   final VoidCallback onTap;
@@ -431,7 +450,9 @@ class _LineCard extends StatelessWidget {
                     ),
                     const SizedBox(height: 3),
                     Text(
-                      '${vehicles.length} ônibus em operação${distance == null ? '' : ' • a ${_distanceLabel(distance!)}'}',
+                      vehicles.isEmpty
+                          ? 'Sem veículos disponíveis no momento'
+                          : '${vehicles.length} ônibus em operação${distance == null ? '' : ' • a ${_distanceLabel(distance!)}'}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
@@ -458,7 +479,7 @@ class _LineCard extends StatelessWidget {
                 tooltip: isFavorite
                     ? 'Remover dos favoritos'
                     : 'Adicionar aos favoritos',
-                onPressed: onFavorite,
+                onPressed: favoritesReady ? onFavorite : null,
                 icon: Icon(
                   isFavorite ? Icons.star_rounded : Icons.star_outline_rounded,
                   color: isFavorite
