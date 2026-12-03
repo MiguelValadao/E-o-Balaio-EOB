@@ -13,7 +13,7 @@
 ## Global Constraints
 
 - Key: `AI_API_KEY`, read with `String.fromEnvironment('AI_API_KEY')`; app run with `flutter run --dart-define-from-file=.env`. Never log or print the key.
-- Model: `String.fromEnvironment('AI_MODEL', defaultValue: 'gemini-flash-latest')` (confirm the alias is still valid at https://ai.google.dev/gemini-api/docs/models; change the default if not).
+- Model: `String.fromEnvironment('AI_MODEL', defaultValue: 'gemini-3.5-flash-lite')` (verified live on 2026-12-03: `gemini-flash-latest` returned 503 high demand, `gemini-2.5-flash` 404 for new users, `gemini-3.5-flash` exceeded the 8 s timeout).
 - Endpoint: `POST https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent`, key in the `x-goog-api-key` header (not in the URL).
 - Gemini timeout: 8 s. No new dependencies in `pubspec.yaml`.
 - A recommended line must always be one the local planner produced; Gemini output naming any other line is discarded.

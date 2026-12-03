@@ -8,7 +8,7 @@ abstract final class AiConfig {
   static const apiKey = String.fromEnvironment('AI_API_KEY');
   static const model = String.fromEnvironment(
     'AI_MODEL',
-    defaultValue: 'gemini-flash-latest',
+    defaultValue: 'gemini-3.5-flash-lite',
   );
 
   static bool get isEnabled => apiKey.isNotEmpty;
