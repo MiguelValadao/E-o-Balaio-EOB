@@ -35,7 +35,7 @@ jobs:
 
       # 5. Executa a compilação do APK
       - name: Build APK
-        run: flutter build apk --release
+        run: flutter build apk --release --dart-define=AI_API_KEY=${{ secrets.AI_API_KEY }}
 
       # 6. Salva o APK gerado como um artefato para download
       - name: Upload APK Artifact
